@@ -16,9 +16,14 @@
 #
 # SGLang signature: forward_cuda(self, hidden_states, router_logits, *,
 #                                num_token_non_padded=None,
-#                                expert_location_dispatch_info=None) -> TopKOutput
+#                                expert_location_dispatch_info=None,
+#                                dynamic_expert_bias=None,
+#                                router_logits_partials=None) -> TopKOutput
 # Dispatch signature: fn(obj, hidden_states, router_logits, **kwargs) -> TopKOutput
-# Mapping: pass-through (1:1)
+# Mapping: pass-through (1:1). The two newest kwargs are forwarded only when set,
+# so implementations that predate them (flagos, reference) keep working for the
+# common call; a caller that does set them gets a TypeError there and the
+# dispatcher falls back to the next implementation.
 
 from __future__ import annotations
 
@@ -36,8 +41,15 @@ def topk_bridge(
     *,
     num_token_non_padded: Optional[torch.Tensor] = None,
     expert_location_dispatch_info=None,
+    dynamic_expert_bias: Optional[torch.Tensor] = None,
+    router_logits_partials: Optional[torch.Tensor] = None,
 ):
     """SGLang TopK forward → dispatch call_op("topk", ...)."""
+    extra = {}
+    if dynamic_expert_bias is not None:
+        extra["dynamic_expert_bias"] = dynamic_expert_bias
+    if router_logits_partials is not None:
+        extra["router_logits_partials"] = router_logits_partials
     return call_op(
         "topk",
         self,
@@ -45,4 +57,5 @@ def topk_bridge(
         router_logits,
         num_token_non_padded=num_token_non_padded,
         expert_location_dispatch_info=expert_location_dispatch_info,
+        **extra,
     )

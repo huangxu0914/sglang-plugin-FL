@@ -26,5 +26,7 @@ def test_thead_config_blacklists_masked_scatter():
     assert config["prefer"] == "flagos"
     assert "masked_scatter_" in config["flagos_blacklist"]
     assert "_foreach_copy_" in config["flagos_blacklist"]
-    # NVIDIA-only choices must not leak onto PPU (flagos TopK is PPU-tuned).
+    # TopK stays bridged (so it is selectable through dispatch) but is routed
+    # to the vendor implementation that calls SGLang's own TopK.forward_cuda.
     assert "TopK" not in (config.get("oot_blacklist") or [])
+    assert config["op_backends"]["topk"] == ["vendor"]

@@ -14,8 +14,21 @@
 
 # SGLang-FL Dispatch Configuration for T-Head PPU (empty runtime).
 # PPU used nvidia.yaml before; keep it separate so NVIDIA-only choices
-# (e.g. TopK on forward_cuda, native mm) do not leak onto PPU.
+# (e.g. native mm) do not leak onto PPU.
 prefer: flagos
+
+# TopK goes straight to the vendor implementation, which calls SGLang's own
+# TopK.forward_cuda. Since 0.5.23 that method resolves the layer_id/is_draft
+# routing inputs (a draft layer drops the EPLB dispatch info), picks the output
+# format from the MoE runner backend, applies waterfill and forwards
+# dynamic_expert_bias; the flagos and reference top-k skip all of that, and the
+# flagos one only handles plain softmax routing (GLM-5.3 uses sigmoid plus a
+# correction bias). Only "vendor" is listed on purpose: if forward_cuda fails, a
+# fallback to an implementation that returns a different output format would
+# hide the error, so let it fail loudly. Other ops keep prefer: flagos.
+op_backends:
+  topk:
+    - vendor
 
 # FlagGems operators that do not match the PPU / SGLang 0.5.18 contracts:
 #   - masked_scatter_: SGLang 0.5.18 (#26082) scatters multimodal embeddings
