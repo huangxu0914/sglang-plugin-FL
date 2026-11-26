@@ -92,7 +92,7 @@ def _topk_config(**overrides):
         custom_routing_function=None,
         correction_bias=None,
         scoring_func="softmax",
-        num_fused_shared_experts=0,
+        num_shared_topk_slots=0,
         apply_routed_scaling_factor_on_output=False,
     )
     cfg.update(overrides)
@@ -151,7 +151,7 @@ def test_flagos_topk_matches_sglang_output_contract(monkeypatch) -> None:
         {"custom_routing_function": lambda **_: None},
         {"correction_bias": torch.zeros(3)},
         {"scoring_func": "sigmoid"},
-        {"num_fused_shared_experts": 1},
+        {"num_shared_topk_slots": 1},
         {"apply_routed_scaling_factor_on_output": True},
     ],
 )

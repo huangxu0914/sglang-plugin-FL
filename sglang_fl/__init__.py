@@ -831,18 +831,31 @@ def _setup_communicator_hooks():
 
     # ── SGLang 0.5.18 PP graceful-shutdown compatibility ──
 
+    def _pp_size_of(scheduler) -> int:
+        # SGLang 0.5.23 removed ``Scheduler.ps``; the parallel state now lives
+        # behind ``runtime_context.get_parallel()``. Reading the old attribute
+        # with a default would silently report pp_size == 1 and disable the hook.
+        try:
+            from sglang.srt.runtime_context import get_parallel
+
+            return get_parallel().pp_size
+        except (ImportError, ValueError):
+            # ImportError: pre-0.5.23 SGLang. ValueError: the 'parallel'
+            # namespace is not published yet (no running scheduler).
+            return getattr(getattr(scheduler, "ps", None), "pp_size", 1)
+
     def _pp_get_next_batch_hook(original_fn, self, *args, **kwargs):
-        """Let a propagated ShutdownReq terminate the v0.5.18 PP loop.
+        """Let a propagated ShutdownReq terminate the PP loop.
 
         The regular scheduler loop checks ``gracefully_exit`` itself, but the
-        v0.5.18 pipeline loop does not.  This hook runs after PP stage 0 has
-        forwarded the request to the next stage.  Complete that asynchronous
-        CPU send before unwinding with ``SystemExit``; the scheduler launcher
-        intentionally catches ``Exception`` rather than ``BaseException``, so
-        the child exits cleanly instead of reporting a scheduler crash.
+        pipeline loop (``event_loop_pp``) does not, in 0.5.18 and in 0.5.23.
+        This hook runs after PP stage 0 has forwarded the request to the next
+        stage.  Complete that asynchronous CPU send before unwinding with
+        ``SystemExit``; the scheduler launcher intentionally catches
+        ``Exception`` rather than ``BaseException``, so the child exits cleanly
+        instead of reporting a scheduler crash.
         """
-        pp_size = getattr(getattr(self, "ps", None), "pp_size", 1)
-        if getattr(self, "gracefully_exit", False) and pp_size > 1:
+        if getattr(self, "gracefully_exit", False) and _pp_size_of(self) > 1:
             send_req_work = getattr(self, "send_req_work", None)
             if send_req_work:
                 self._pp_commit_comm_work(send_req_work)

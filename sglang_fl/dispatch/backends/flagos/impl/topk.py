@@ -61,7 +61,7 @@ def topk_flagos(
         or cfg.custom_routing_function is not None
         or cfg.correction_bias is not None
         or cfg.scoring_func != "softmax"
-        or cfg.num_fused_shared_experts
+        or cfg.num_shared_topk_slots
         or cfg.apply_routed_scaling_factor_on_output
     ):
         raise NotImplementedError("flagos topk: only plain softmax top-k supported")

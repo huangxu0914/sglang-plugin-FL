@@ -254,6 +254,50 @@ def test_pp_shutdown_waits_for_forwarded_request_then_exits(
     original.assert_not_called()
 
 
+def test_pp_shutdown_reads_pp_size_from_runtime_context(
+    communicator_hooks, monkeypatch
+) -> None:
+    # SGLang 0.5.23 dropped ``Scheduler.ps``; pp_size comes from get_parallel().
+    runtime_context = ModuleType("sglang.srt.runtime_context")
+    runtime_context.get_parallel = lambda: SimpleNamespace(pp_size=2)
+    monkeypatch.setitem(sys.modules, "sglang.srt.runtime_context", runtime_context)
+
+    hook = communicator_hooks[f"{_SCHEDULER_TARGET}.get_next_batch_to_run"]
+    original = Mock(return_value="plan")
+    scheduler = SimpleNamespace(  # no ``ps`` attribute, as in 0.5.23
+        gracefully_exit=True,
+        send_req_work=[],
+        _pp_commit_comm_work=Mock(),
+    )
+
+    with pytest.raises(SystemExit):
+        hook(original, scheduler, running_batch=None, last_batch=None)
+    original.assert_not_called()
+
+
+def test_pp_shutdown_falls_back_when_parallel_state_is_unpublished(
+    communicator_hooks, monkeypatch
+) -> None:
+    def unpublished():
+        raise ValueError("config namespace 'parallel' not published")
+
+    runtime_context = ModuleType("sglang.srt.runtime_context")
+    runtime_context.get_parallel = unpublished
+    monkeypatch.setitem(sys.modules, "sglang.srt.runtime_context", runtime_context)
+
+    hook = communicator_hooks[f"{_SCHEDULER_TARGET}.get_next_batch_to_run"]
+    original = Mock(return_value="plan")
+    scheduler = SimpleNamespace(
+        gracefully_exit=True,
+        ps=SimpleNamespace(pp_size=1),
+        send_req_work=[],
+        _pp_commit_comm_work=Mock(),
+    )
+
+    # Falls back to ``scheduler.ps`` (pp_size == 1): no shutdown unwind.
+    assert hook(original, scheduler, running_batch=None, last_batch=None) == "plan"
+
+
 @pytest.mark.parametrize(
     ("gracefully_exit", "pp_size"),
     [(False, 2), (True, 1)],
