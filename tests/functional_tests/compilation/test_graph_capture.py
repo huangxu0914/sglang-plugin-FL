@@ -48,7 +48,7 @@ def _graph_api(device: torch.device):
         reason = f"torch.{device.type} does not expose graph capture API: " + ", ".join(
             missing
         )
-        if _platform_for(device.type).support_cuda_graph():
+        if _platform_for(device.type).capabilities.graph_capture:
             pytest.fail(reason)
         pytest.skip(reason)
 
@@ -81,8 +81,8 @@ def test_platform_graph_capability_flags() -> None:
 
     for device_type, (cuda_graph, piecewise_graph) in expected.items():
         platform = _platform_for(device_type)
-        assert platform.support_cuda_graph() is cuda_graph
-        assert platform.support_piecewise_cuda_graph() is piecewise_graph
+        assert platform.capabilities.graph_capture is cuda_graph
+        assert platform.capabilities.piecewise_graph is piecewise_graph
 
 
 def test_cuda_like_platform_uses_sglang_cuda_graph_runner() -> None:

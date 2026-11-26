@@ -25,6 +25,8 @@ def platform_cls(monkeypatch):
     mixin.DeviceCapability = object
     interface = ModuleType("sglang.srt.platforms.interface")
     interface.SRTPlatform = object
+    interface.KVPoolKind = str
+    interface.PlatformCapabilities = lambda **kw: SimpleNamespace(**kw)
     monkeypatch.setitem(sys.modules, mixin.__name__, mixin)
     monkeypatch.setitem(sys.modules, interface.__name__, interface)
     path = Path(__file__).resolve().parents[3] / "sglang_fl/platform.py"
@@ -41,8 +43,8 @@ def test_hcu_retains_native_fused_op_fallback(monkeypatch, platform_cls, hip, ex
     platform._vendor_name = "hygon"
     platform._device_type = "cuda"
     assert platform.get_dispatch_key_name() == expected
-    assert platform.support_cuda_graph()
-    assert not platform.support_piecewise_cuda_graph()
+    assert platform.capabilities.graph_capture
+    assert not platform.capabilities.piecewise_graph
     platform._dist_backend = "flagcx"
     assert platform.get_torch_distributed_backend_str() == "nccl"
 

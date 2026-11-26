@@ -50,7 +50,7 @@ def test_nvidia_uses_sglang_cuda_piecewise_backend(monkeypatch) -> None:
 
     platform = _platform("nvidia", "cuda")
 
-    assert platform.support_piecewise_cuda_graph() is True
+    assert platform.capabilities.piecewise_graph is True
     assert platform.get_piecewise_backend_cls() is FakeCUDAPiecewiseBackend
 
 
@@ -63,9 +63,9 @@ def test_non_nvidia_piecewise_backend_remains_unsupported(
 ) -> None:
     platform = _platform(vendor, device_type)
 
-    assert platform.support_piecewise_cuda_graph() is False
-    with pytest.raises(NotImplementedError):
-        platform.get_piecewise_backend_cls()
+    assert platform.capabilities.piecewise_graph is False
+    # 0.5.23 returns None (in-tree default) instead of raising.
+    assert platform.get_piecewise_backend_cls() is None
 
 
 def test_ascend_uses_npu_fused_op_fallback_key() -> None:
@@ -156,14 +156,47 @@ def test_native_dist_backend_is_returned_unchanged() -> None:
     assert platform.get_torch_distributed_backend_str() == "nccl"
 
 
-def test_dsa_and_legacy_nsa_factories_are_aliases(monkeypatch) -> None:
-    memory_pool = ModuleType("sglang.srt.mem_cache.memory_pool")
+@pytest.mark.parametrize("kind", ["mha", "mla", "dsa"])
+def test_cuda_like_devices_use_in_tree_kv_pools(kind: str) -> None:
+    # None selects SGLang's in-tree pool (0.5.23 get_kv_pool_cls contract).
+    assert _platform("thead", "cuda").get_kv_pool_cls(kind=kind) is None
 
-    class DSATokenToKVPool:
+
+def test_ascend_swaps_in_npu_kv_pools(monkeypatch) -> None:
+    module_name = "sglang.srt.hardware_backend.npu.memory_pool_npu"
+    fake_module = ModuleType(module_name)
+
+    class NPUMHATokenToKVPool:
         pass
 
-    memory_pool.DSATokenToKVPool = DSATokenToKVPool
-    monkeypatch.setitem(sys.modules, memory_pool.__name__, memory_pool)
+    class NPUMLATokenToKVPool:
+        pass
 
-    platform = _platform("nvidia", "cuda")
-    assert platform.get_dsa_kv_pool_cls() is platform.get_nsa_kv_pool_cls()
+    fake_module.NPUMHATokenToKVPool = NPUMHATokenToKVPool
+    fake_module.NPUMLATokenToKVPool = NPUMLATokenToKVPool
+    monkeypatch.setitem(sys.modules, module_name, fake_module)
+
+    platform = _platform("ascend", "npu")
+    assert platform.get_kv_pool_cls(kind="mha") is NPUMHATokenToKVPool
+    assert platform.get_kv_pool_cls(kind="mla") is NPUMLATokenToKVPool
+    assert platform.get_kv_pool_cls(kind="dsa") is NPUMLATokenToKVPool
+
+
+def test_thead_capabilities_with_native_and_flagcx_backends() -> None:
+    platform = _platform("thead", "cuda")
+
+    platform._dist_backend = "nccl"
+    caps = platform.capabilities
+    assert caps.graph_capture and caps.supports_triton and caps.supports_pynccl
+    assert not caps.piecewise_graph and not caps.hicache_device_kernels
+
+    # FlagCX replaces PyNccl on every group, so it must not be created.
+    platform._dist_backend = "flagcx"
+    assert platform.capabilities.supports_pynccl is False
+    assert platform.capabilities.graph_capture is True
+
+
+def test_ascend_does_not_declare_triton_or_pynccl() -> None:
+    caps = _platform("ascend", "npu").capabilities
+    assert caps.graph_capture is True
+    assert not caps.supports_triton and not caps.supports_pynccl

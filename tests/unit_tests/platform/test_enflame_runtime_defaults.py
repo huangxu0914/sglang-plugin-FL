@@ -19,6 +19,8 @@ def platform_class(monkeypatch):
     mixin.DeviceCapability = object
     interface = ModuleType('sglang.srt.platforms.interface')
     interface.SRTPlatform = object
+    interface.KVPoolKind = str
+    interface.PlatformCapabilities = lambda **kw: SimpleNamespace(**kw)
     monkeypatch.setitem(sys.modules, mixin.__name__, mixin)
     monkeypatch.setitem(sys.modules, interface.__name__, interface)
     path = Path(__file__).resolve().parents[3] / 'sglang_fl/platform.py'
@@ -53,5 +55,5 @@ def test_nvidia_defaults_are_untouched(platform_class):
 def test_gcu_graph_capability(platform_class):
     platform = platform_class.__new__(platform_class)
     platform._vendor_name, platform._device_type = 'enflame', 'gcu'
-    assert platform.support_cuda_graph() is True
-    assert platform.support_piecewise_cuda_graph() is False
+    assert platform.capabilities.graph_capture is True
+    assert platform.capabilities.piecewise_graph is False

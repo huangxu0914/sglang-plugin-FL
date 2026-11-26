@@ -36,7 +36,11 @@ from typing import Optional
 import torch
 
 from sglang.srt.platforms.device_mixin import DeviceCapability, PlatformEnum
-from sglang.srt.platforms.interface import SRTPlatform
+from sglang.srt.platforms.interface import (
+    KVPoolKind,
+    PlatformCapabilities,
+    SRTPlatform,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -180,7 +184,7 @@ class PlatformFL(SRTPlatform):
             return "eager"
         return "inductor"
 
-    def get_piecewise_backend_cls(self) -> type:
+    def get_piecewise_backend_cls(self) -> Optional[type]:
         """Return SGLang's CUDA piecewise compiler for NVIDIA only."""
         if self._vendor_name == "nvidia" and self._device_type == "cuda":
             from sglang.srt.compilation.cuda_piecewise_backend import (
@@ -293,48 +297,24 @@ class PlatformFL(SRTPlatform):
 
             return CudaGraphRunner
 
-    def get_mha_kv_pool_cls(self) -> type:
-        if self._device_type == "npu":
-            from sglang.srt.hardware_backend.npu.memory_pool_npu import (
-                NPUMHATokenToKVPool,
-            )
+    def get_kv_pool_cls(self, *, kind: KVPoolKind) -> Optional[type]:
+        """Return this platform's KV pool class for ``kind``, or None.
 
+        None selects SGLang's in-tree pool, which allocates on the device and
+        works for every CUDA-compatible device. Only Ascend swaps in its own
+        pools. The NPU "dsa" mapping keeps the pre-0.5.23 behaviour and is not
+        validated against the 0.5.23 DSA pool contract.
+        """
+        if self._device_type != "npu":
+            return None
+        from sglang.srt.hardware_backend.npu.memory_pool_npu import (
+            NPUMHATokenToKVPool,
+            NPUMLATokenToKVPool,
+        )
+
+        if kind == "mha":
             return NPUMHATokenToKVPool
-        from sglang.srt.mem_cache.memory_pool import MHATokenToKVPool
-
-        return MHATokenToKVPool
-
-    def get_mla_kv_pool_cls(self) -> type:
-        if self._device_type == "npu":
-            from sglang.srt.hardware_backend.npu.memory_pool_npu import (
-                NPUMLATokenToKVPool,
-            )
-
-            return NPUMLATokenToKVPool
-        from sglang.srt.mem_cache.memory_pool import MLATokenToKVPool
-
-        return MLATokenToKVPool
-
-    def get_dsa_kv_pool_cls(self) -> type:
-        """Return the DSA KV pool (named NSA before SGLang 0.5.13)."""
-        if self._device_type == "npu":
-            from sglang.srt.hardware_backend.npu.memory_pool_npu import (
-                NPUMLATokenToKVPool,
-            )
-
-            return NPUMLATokenToKVPool
-        try:
-            from sglang.srt.mem_cache.memory_pool import DSATokenToKVPool
-
-            return DSATokenToKVPool
-        except ImportError:
-            from sglang.srt.mem_cache.memory_pool import NSATokenToKVPool
-
-            return NSATokenToKVPool
-
-    # Compatibility entry point used by SGLang <= 0.5.12.
-    def get_nsa_kv_pool_cls(self) -> type:
-        return self.get_dsa_kv_pool_cls()
+        return NPUMLATokenToKVPool
 
     def get_paged_allocator_cls(self) -> type:
         if self._device_type == "npu":
@@ -352,30 +332,40 @@ class PlatformFL(SRTPlatform):
     # Capability flags
     # ------------------------------------------------------------------
 
-    def support_cuda_graph(self) -> bool:
-        """Whether this device exposes a graph-capture API.
+    @property
+    def capabilities(self) -> PlatformCapabilities:
+        """What this device can do. SGLang core (>= 0.5.23) reads this before
+        choosing a code path; every field left out defaults to False, which
+        silently disables the feature rather than raising.
 
-        - cuda: native torch.cuda.CUDAGraph
-        - npu:  torch.npu.NPUGraph (via NPUGraphRunner override)
-        - musa: torch_musa proxies torch.cuda.CUDAGraph, so the default
-                CudaGraphRunner works unchanged
-        - gcu:  CudaGraphRunner overrides _capture_graph
+        - graph_capture: the device exposes a graph-capture API.
+            cuda: native torch.cuda.CUDAGraph
+            npu:  torch.npu.NPUGraph (via NPUGraphRunner override)
+            musa: torch_musa proxies torch.cuda.CUDAGraph
+            gcu:  CudaGraphRunner overrides _capture_graph
+        - piecewise_graph: SGLang's CUDA piecewise compiler, NVIDIA only.
+        - supports_triton: Triton kernels launch on the device (paged
+          allocator, req-to-token writers). Declared for the CUDA-like
+          devices only; not validated on vendors other than thead.
+        - supports_pynccl: only consulted for out-of-tree platforms. Left off
+          when FlagCX is the active backend, because CommunicatorFL disables
+          PyNccl on every group anyway, so creating it is wasted work.
+        - hicache_device_kernels: left off; the HiCache transfer kernels from
+          sgl_kernel are not provided by this plugin.
         """
-        return self._device_type in ("cuda", "npu", "musa", "gcu")
-
-    def support_piecewise_cuda_graph(self) -> bool:
-        return self._vendor_name == "nvidia" and self._device_type == "cuda"
+        return PlatformCapabilities(
+            graph_capture=self._device_type in ("cuda", "npu", "musa", "gcu"),
+            piecewise_graph=self._vendor_name == "nvidia"
+            and self._device_type == "cuda",
+            supports_triton=self._device_type in ("cuda", "musa"),
+            supports_pynccl=self._device_type == "cuda"
+            and getattr(self, "_dist_backend", None) != "flagcx",
+        )
 
     def is_pin_memory_available(self, device=None) -> bool:
         if device is not None and str(device) == "cpu":
             return False
         return self._device_type in ("cuda", "npu", "xpu", "musa", "tsingmicro")
-
-    def supports_fp8(self) -> bool:
-        if self._device_type == "cuda":
-            cap = self.get_device_capability()
-            return cap is not None and cap >= DeviceCapability(8, 9)
-        return False
 
     # ------------------------------------------------------------------
     # Initialization

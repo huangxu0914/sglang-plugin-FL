@@ -3,7 +3,7 @@
 import importlib.util
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 
 def _load_platform_module(monkeypatch):
@@ -16,6 +16,8 @@ def _load_platform_module(monkeypatch):
     mixin.DeviceCapability = object
     interface = ModuleType("sglang.srt.platforms.interface")
     interface.SRTPlatform = object
+    interface.KVPoolKind = str
+    interface.PlatformCapabilities = lambda **kw: SimpleNamespace(**kw)
     monkeypatch.setitem(sys.modules, mixin.__name__, mixin)
     monkeypatch.setitem(sys.modules, interface.__name__, interface)
     path = Path(__file__).resolve().parents[3] / "sglang_fl/platform.py"

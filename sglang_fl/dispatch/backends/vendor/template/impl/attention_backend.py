@@ -104,7 +104,7 @@ class TemplateOOTAttnBackend(AttentionBackend):
         """Allocate persistent workspace for graph capture.
 
         Skip this override if your backend doesn't support device graphs;
-        ``PlatformFL.support_cuda_graph()`` controls whether sglang attempts
+        ``PlatformFL.capabilities.graph_capture`` controls whether sglang attempts
         to call graph-related methods at all.
         """
         raise NotImplementedError("TemplateOOTAttnBackend.init_cuda_graph_state")
