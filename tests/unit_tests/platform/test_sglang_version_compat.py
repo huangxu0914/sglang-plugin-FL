@@ -200,3 +200,63 @@ def test_ascend_does_not_declare_triton_or_pynccl() -> None:
     caps = _platform("ascend", "npu").capabilities
     assert caps.graph_capture is True
     assert not caps.supports_triton and not caps.supports_pynccl
+
+
+@pytest.mark.parametrize(
+    ("vendor", "device_type", "expected"),
+    [
+        ("thead", "cuda", True),
+        ("nvidia", "cuda", True),
+        ("ascend", "npu", True),
+        ("mthreads", "musa", True),
+        # MetaX exposes torch.cuda but reports is_cuda() False; keep 0.5.18 behaviour.
+        ("metax", "cuda", False),
+        ("kunlunxin", "cpu", False),
+    ],
+)
+def test_mamba_cache_extra_buffer_follows_device_class(
+    vendor: str, device_type: str, expected: bool
+) -> None:
+    # 0.5.23 asks the platform; the base answer is False and would reject every
+    # hybrid linear-attention model (GLM-5.3 KDA, Qwen3.5 GDN) at arg validation.
+    platform = _platform(vendor, device_type)
+    assert platform.support_mamba_cache_extra_buffer() is expected
+
+
+@pytest.mark.parametrize("algorithm", ["EAGLE", "eagle", "EAGLE3", "STANDALONE"])
+def test_thead_accepts_the_eagle_family(algorithm: str) -> None:
+    assert _platform("thead", "cuda").supports_speculative_algorithm(algorithm)
+
+
+@pytest.mark.parametrize("algorithm", ["DFLASH", "NGRAM", "UNO"])
+def test_thead_does_not_claim_unvalidated_algorithms(algorithm: str) -> None:
+    assert not _platform("thead", "cuda").supports_speculative_algorithm(algorithm)
+
+
+def test_other_vendors_do_not_claim_speculative_support() -> None:
+    assert not _platform("nvidia", "cuda").supports_speculative_algorithm("EAGLE")
+
+
+def test_thead_returns_eagle_draft_graph_runners() -> None:
+    from sglang.srt.speculative.eagle_draft_cuda_graph_runner import (
+        EAGLEDraftCudaGraphRunner,
+    )
+    from sglang.srt.speculative.eagle_draft_extend_cuda_graph_runner import (
+        EAGLEDraftExtendCudaGraphRunner,
+    )
+
+    plat = _platform("thead", "cuda")
+    assert plat.get_speculative_graph_runner_cls("EAGLE", "draft_decode") is EAGLEDraftCudaGraphRunner
+    assert plat.get_speculative_graph_runner_cls("EAGLE", "draft_extend") is EAGLEDraftExtendCudaGraphRunner
+    assert plat.get_speculative_graph_runner_cls("EAGLE", "unknown") is None
+    assert plat.get_speculative_graph_runner_cls("NGRAM", "draft_decode") is None
+    assert _platform("nvidia", "cuda").get_speculative_graph_runner_cls("EAGLE", "draft_decode") is None
+
+
+def test_torch_profiler_activity_methods() -> None:
+    import torch
+
+    plat = _platform("thead", "cuda")
+    assert plat.get_torch_profiler_activity_str() == "CUDA"
+    assert plat.get_torch_profiler_activity() == torch.profiler.ProfilerActivity.CUDA
+    assert _platform("ascend", "npu").get_torch_profiler_activity_str() == "NPU"

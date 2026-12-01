@@ -362,6 +362,74 @@ class PlatformFL(SRTPlatform):
             and getattr(self, "_dist_backend", None) != "flagcx",
         )
 
+    def support_mamba_cache_extra_buffer(self) -> bool:
+        """Whether Mamba cache state snapshots (``extra_buffer``) work here.
+
+        SGLang 0.5.23 asks out-of-tree platforms instead of testing the device
+        itself, and the base class answers False, which makes every hybrid
+        linear-attention model (GLM-5.3 KDA, Qwen3.5 GDN) fail argument
+        validation. Keep the 0.5.18 rule: CUDA-class devices plus MUSA, NPU, XPU.
+        """
+        return self.is_cuda() or self._device_type in ("musa", "npu", "xpu")
+
+    def supports_speculative_algorithm(self, algorithm: str) -> bool:
+        """Which speculative algorithms this platform accepts.
+
+        SGLang 0.5.23 checks every out-of-tree platform before it handles the
+        EAGLE family, and the base class answers False for everything, so
+        ``--speculative-algorithm EAGLE`` fails with a ValueError. Declared for
+        the EAGLE family on thead only, served by SGLang's built-in workers
+        (``get_speculative_worker_cls`` stays None). Other vendors and
+        algorithms (DFLASH, NGRAM, ...) are not claimed.
+        """
+        return self._vendor_name == "thead" and str(algorithm).upper() in (
+            "EAGLE",
+            "EAGLE3",
+            "STANDALONE",
+        )
+
+    def get_speculative_graph_runner_cls(self, algorithm: str, phase: str):
+        """Return the built-in EAGLE draft graph runner for ``thead``.
+
+        SGLang 0.5.23 bypasses ``Device2DraftCudaGraphRunner`` /
+        ``Device2ExtendCudaGraphRunner`` on out-of-tree platforms and asks
+        ``current_platform.get_speculative_graph_runner_cls`` instead (whose
+        base implementation returns ``None``, leaving draft_decode and
+        draft_extend running eagerly).
+        """
+        if not self.supports_speculative_algorithm(algorithm):
+            return None
+        if phase == "draft_decode":
+            from sglang.srt.speculative.eagle_draft_cuda_graph_runner import (
+                EAGLEDraftCudaGraphRunner,
+            )
+
+            return EAGLEDraftCudaGraphRunner
+        if phase == "draft_extend":
+            from sglang.srt.speculative.eagle_draft_extend_cuda_graph_runner import (
+                EAGLEDraftExtendCudaGraphRunner,
+            )
+
+            return EAGLEDraftExtendCudaGraphRunner
+        return None
+
+    def get_torch_profiler_activity_str(self) -> str:
+        """Return the ``torch.profiler.ProfilerActivity`` attribute name."""
+        if self._device_type == "npu":
+            return "NPU"
+        if self._device_type == "musa":
+            return "MUSA"
+        if self._device_type == "xpu":
+            return "XPU"
+        return "CUDA"
+
+    def get_torch_profiler_activity(self):
+        """Return the ``torch.profiler.ProfilerActivity`` enum for this device."""
+        import torch
+
+        name = self.get_torch_profiler_activity_str()
+        return getattr(torch.profiler.ProfilerActivity, name, torch.profiler.ProfilerActivity.CUDA)
+
     def is_pin_memory_available(self, device=None) -> bool:
         if device is not None and str(device) == "cpu":
             return False

@@ -62,3 +62,21 @@ def test_nvtx_envs_added_with_false_default(monkeypatch):
         for name in compat._ENV_BOOLS:
             if name in vars(environ.Envs):
                 delattr(environ.Envs, name)
+
+
+def test_flash_mla_missing_symbol_stubbed(monkeypatch):
+    fake = ModuleType("flash_mla")
+    monkeypatch.setitem(sys.modules, "flash_mla", fake)
+    compat._patch_flash_mla_compat()
+    assert callable(fake.fused_norm_rope_attn_rope_cast)
+    with pytest.raises(NotImplementedError, match="fused_norm_rope_attn_rope_cast"):
+        fake.fused_norm_rope_attn_rope_cast()
+
+
+def test_flash_mla_existing_symbol_is_kept(monkeypatch):
+    sentinel = lambda *a, **kw: "real"
+    fake = ModuleType("flash_mla")
+    fake.fused_norm_rope_attn_rope_cast = sentinel
+    monkeypatch.setitem(sys.modules, "flash_mla", fake)
+    compat._patch_flash_mla_compat()
+    assert fake.fused_norm_rope_attn_rope_cast is sentinel

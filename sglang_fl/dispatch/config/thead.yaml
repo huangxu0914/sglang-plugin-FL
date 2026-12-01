@@ -39,9 +39,20 @@ op_backends:
 #     torch._foreach_copy_ (runner_utils/buffers.py). With the FlagGems version,
 #     MTP (EAGLE) draft graph replay hits HGGC illegal memory access on PPU.
 #     Found by whitelist bisect over all FlagGems ops; isolated calls are correct.
+#   - broadcast_tensors: FlagGems' thead _compute_broadcast_shape initializes
+#     dim_size = 1 and takes max(dim_size, shape[i]), turning zero-size dims
+#     into 1. Under temperature > 0 PyTorch sampling (top_k/top_p), boolean
+#     index_put_ on an all-False mask broadcasts (0,)-shaped indices, causing
+#     expand(0 -> 1) RuntimeError.
+#   - zeros / zeros_like: FlagGems launches a Triton zeros_kernel (~470 ms over
+#     3708 calls in a 1024-token prefill) where PyTorch uses cudaMemsetAsync (<1 ms).
 flagos_blacklist:
   - masked_scatter_
   - _foreach_copy_
+  - broadcast_tensors
+  - zeros
+  - zeros_like
+  - zero_
 
 # Default --mem-fraction-static when pipeline parallelism is enabled and the user
 # did not set one (see vendor/thead/runtime_config.py). SGLang 0.5.18 gives each

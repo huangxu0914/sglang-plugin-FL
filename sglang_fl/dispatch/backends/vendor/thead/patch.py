@@ -17,10 +17,16 @@
 Auto-imported by ``sglang_fl.load_plugin()`` (see ``_apply_vendor_patches``).
 """
 
+from .patches.dsa_indexer_bypass import patch_dsa_indexer_bypass
+from .patches.dsa_indexer_int8 import patch_dsa_indexer_int8
+from .patches.flashmla_sparse import patch_flashmla_sparse
+from .patches.mhc_deepgemm import patch_mhc_deepgemm
 from .patches.graph_capture_status import patch_graph_capture_status
 from .patches.jit_cuda_arch import patch_jit_cuda_arch
 from .patches.moe_flaggems import patch_moe_flaggems
 from .patches.sgl_kernel_compat import patch_sgl_kernel_compat
+from .patches.w8a8_int8_gemm import patch_w8a8_int8_gemm
+from .patches.w8a8_int8_moe import patch_w8a8_int8_moe
 
 _patches_applied = False
 
@@ -36,6 +42,12 @@ def apply_thead_patches() -> None:
     patch_jit_cuda_arch()
     patch_moe_flaggems()
     patch_graph_capture_status()
+    patch_w8a8_int8_gemm()
+    patch_w8a8_int8_moe()
+    patch_dsa_indexer_bypass()
+    patch_dsa_indexer_int8()
+    patch_flashmla_sparse()
+    patch_mhc_deepgemm()
 
 
 apply_thead_patches()
