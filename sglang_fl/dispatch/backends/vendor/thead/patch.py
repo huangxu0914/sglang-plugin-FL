@@ -21,6 +21,7 @@ from .patches.dsa_indexer_bypass import patch_dsa_indexer_bypass
 from .patches.dsa_indexer_int8 import patch_dsa_indexer_int8
 from .patches.flashmla_sparse import patch_flashmla_sparse
 from .patches.mhc_deepgemm import patch_mhc_deepgemm
+from .patches.flagos_ops_coverage import patch_flagos_ops_coverage
 from .patches.graph_capture_status import patch_graph_capture_status
 from .patches.jit_cuda_arch import patch_jit_cuda_arch
 from .patches.moe_flaggems import patch_moe_flaggems
@@ -48,6 +49,7 @@ def apply_thead_patches() -> None:
     patch_dsa_indexer_int8()
     patch_flashmla_sparse()
     patch_mhc_deepgemm()
+    patch_flagos_ops_coverage()
 
 
 apply_thead_patches()

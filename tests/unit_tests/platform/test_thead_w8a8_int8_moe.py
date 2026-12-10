@@ -97,7 +97,7 @@ def test_run_deepgemm_int8_moe_matches_torch_reference(M: int) -> None:
                 .float()
             )
             g, u = h1[:I], h1[I:]
-            g = F.silu(g).clamp(max=10.0)
+            g = F.silu(g.clamp(max=10.0))
             u = u.clamp(min=-10.0, max=10.0)
             h2 = (g * u).to(torch.bfloat16)
             h2q, h2s = per_token_quant_int8(h2.unsqueeze(0))
