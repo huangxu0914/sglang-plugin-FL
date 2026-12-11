@@ -75,6 +75,25 @@ class TestInitBackendVendorAutoImport:
         with pytest.raises(RuntimeError, match="raised on import"):
             p.init_backend()
 
+    def test_transitive_import_error_propagates(self, monkeypatch):
+        """A genuine ImportError raised *inside* an existing vendor module must
+        propagate (fail-fast) rather than being misreported as 'absent'.
+        """
+        real_import = importlib.import_module
+
+        def _failing_import(name, *args, **kwargs):
+            if name.endswith(".fakevendor.register_platform"):
+                raise ModuleNotFoundError(
+                    "No module named 'some_missing_dep'", name="some_missing_dep"
+                )
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(importlib, "import_module", _failing_import)
+
+        p = _make_platform_stub("fakevendor")
+        with pytest.raises(ModuleNotFoundError, match="some_missing_dep"):
+            p.init_backend()
+
     def test_idempotent_repeated_calls(self, caplog, inject_vendor_module):
         """Repeated init_backend calls hit importlib's module cache — the
         vendor module's top-level code only executes once, subsequent calls

@@ -33,6 +33,7 @@ from .policy import (
     PREFER_REFERENCE,
 )
 from .manager import OpManager, get_default_manager, reset_default_manager
+from .model_patch import ModelContext, ModelPatchRegistry, ModelPatchSpec
 from .ops import FLBackendBase
 from .logger_manager import get_logger, set_log_level
 
@@ -88,6 +89,9 @@ __all__ = [
     "OpManager",
     "get_default_manager",
     "reset_default_manager",
+    "ModelContext",
+    "ModelPatchSpec",
+    "ModelPatchRegistry",
     "FLBackendBase",
     "get_logger",
     "set_log_level",

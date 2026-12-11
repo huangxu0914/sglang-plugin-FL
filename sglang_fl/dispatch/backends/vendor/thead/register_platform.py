@@ -12,17 +12,48 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Apply the T-Head PPU patches from ``PlatformFL.init_backend``.
+"""Apply worker-scoped T-Head PPU platform patches from ``PlatformFL.init_backend``.
 
-The patches normally run from ``load_plugin()`` (``_apply_vendor_patches``).
-Some SGLang 0.5.18 entry points never call ``load_plugins()`` --
-``sglang.bench_one_batch`` builds a ModelRunner directly -- but every worker
-still calls ``PlatformFL.init_backend``, which imports this module. Without it
-those paths compile JIT kernels for plain ``sm_80`` (failing the arch assert on
-PPU) and miss the sgl_kernel compat symbols.
+SGLang invokes ``current_platform.init_backend()`` strictly inside model-worker
+processes (when ``model_runner`` is imported, before model weight loading),
+without swallowing exceptions. This makes ``init_backend()`` the right place
+for PPU-wide platform compatibility patches:
 
-``patch.py`` applies its patches once per process, so importing it here is a
-no-op when ``load_plugin()`` already ran.
+- ``sgl_kernel_compat`` (``is_ppu``, NVTX env flags, ``flash_mla`` stubs)
+- ``jit_cuda_arch`` (``sm_80a`` JIT target)
+- ``graph_capture_status`` (torch stream-capture status on HGGC)
+- ``W8A8Int8Config.apply_weight_name_mapper`` (needed during weight loading)
+
+Benefits over ``load_plugin()`` / ``patch.py``:
+- Non-worker processes (HTTP server, tokenizer, detokenizer) never import or
+  apply PPU patches.
+- Entry points that skip ``load_plugins()`` (e.g. ``sglang.bench_one_batch``)
+  still receive the required PPU platform patches.
+- Failures raise immediately instead of being masked until inference time.
+
+Model-specific patches are declared in ``vendor/thead/model_patches.py`` and
+applied later in ``PlatformFL.post_load_model(model)``.
 """
 
-from . import patch  # noqa: F401
+from .patches.graph_capture_status import patch_graph_capture_status
+from .patches.jit_cuda_arch import patch_jit_cuda_arch
+from .patches.sgl_kernel_compat import patch_sgl_kernel_compat
+from .patches.w8a8_int8_gemm import patch_w8a8_int8_ignore_mapper
+
+_platform_patches_applied = False
+
+
+def apply_thead_platform_patches() -> None:
+    """Apply PPU-wide platform patches once in a model-worker process."""
+    global _platform_patches_applied
+    if _platform_patches_applied:
+        return
+    _platform_patches_applied = True
+
+    patch_sgl_kernel_compat()
+    patch_jit_cuda_arch()
+    patch_graph_capture_status()
+    patch_w8a8_int8_ignore_mapper()
+
+
+apply_thead_platform_patches()
