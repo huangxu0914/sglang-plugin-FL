@@ -1043,11 +1043,12 @@ def patch_dsa_indexer_int8() -> None:
     dsa_indexer_kpool.deep_gemm = _Int8DeepGemmProxy(deep_gemm)
 
     # 4. Bridge IndexerKPool.forward_native -> forward_cuda on thead ("oot").
-    HookRegistry.register(
-        "sglang.srt.layers.attention.dsa.dsa_indexer_kpool.IndexerKPool.forward_native",
-        _forward_native_to_cuda,
-        HookType.AROUND,
+    target = (
+        "sglang.srt.layers.attention.dsa.dsa_indexer_kpool.IndexerKPool.forward_native"
     )
+    if target not in HookRegistry._patched:
+        HookRegistry.register(target, _forward_native_to_cuda, HookType.AROUND)
+        HookRegistry.apply_hooks()
     logger.info(
         "thead: INT8 DSA KPool indexer enabled via deep_gemm.int8_*_mqa_logits"
     )

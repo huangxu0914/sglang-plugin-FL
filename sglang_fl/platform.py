@@ -444,23 +444,42 @@ class PlatformFL(SRTPlatform):
 
         Auto-imports ``vendor/<vendor_name>/register_platform.py`` if present —
         that module is where vendor-specific ``@register_attention_backend``
-        decorators live, which inject OOT backends into sglang's
-        ``ATTENTION_BACKENDS`` dict. See ``vendor/template/`` for a skeleton.
+        decorators and worker-scoped platform patches live.
         """
-        vendor_module = (
-            f"sglang_fl.dispatch.backends.vendor.{self._vendor_name}.register_platform"
-        )
-        try:
-            importlib.import_module(vendor_module)
-            status = "loaded"
-        except ImportError:
-            status = "absent"
+        from sglang_fl.utils import import_optional_vendor_module
+
+        mod = import_optional_vendor_module(self._vendor_name, "register_platform")
+        status = "loaded" if mod is not None else "absent"
         logger.info(
             "PlatformFL init_backend: vendor=%s, device=%s, vendor_module=%s",
             self._vendor_name,
             self._device_type,
             status,
         )
+
+    def post_load_model(self, model: torch.nn.Module) -> None:
+        """Apply vendor model-specific patches once ``model`` weights are loaded.
+
+        Invoked by SGLang's ``ModelRunner.load_model()`` in every worker (for
+        both target and speculative draft models) before
+        ``init_attention_backends()`` and graph capture.
+
+        Auto-dispatches to ``vendor/<vendor_name>/model_patches.py`` via its
+        ``REGISTRY`` (``ModelPatchRegistry``) or ``apply_model_patches(model)``
+        callable. Any exception propagates immediately (fail-fast).
+        """
+        from sglang_fl.utils import import_optional_vendor_module
+
+        mod = import_optional_vendor_module(self._vendor_name, "model_patches")
+        if mod is None:
+            return
+        registry = getattr(mod, "REGISTRY", None)
+        if registry is not None and callable(getattr(registry, "apply", None)):
+            registry.apply(model)
+            return
+        apply_fn = getattr(mod, "apply_model_patches", None)
+        if callable(apply_fn):
+            apply_fn(model)
 
     # ------------------------------------------------------------------
     # BaseFusedOp / MultiPlatformOp integration

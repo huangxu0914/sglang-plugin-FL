@@ -394,7 +394,7 @@ def _w8a8_int8_moe_apply(original_fn, self, layer, dispatch_output):
 
 
 def patch_w8a8_int8_moe() -> None:
-    """Register PPU ``deep_gemm`` W8A8 INT8 MoE hook."""
+    """Register and apply PPU ``deep_gemm`` W8A8 INT8 MoE hook."""
     if not _enabled():
         return
     try:
@@ -406,5 +406,7 @@ def patch_w8a8_int8_moe() -> None:
 
     from sglang.srt.plugins.hook_registry import HookRegistry, HookType
 
-    HookRegistry.register(_TARGET, _w8a8_int8_moe_apply, HookType.AROUND)
+    if _TARGET not in HookRegistry._patched:
+        HookRegistry.register(_TARGET, _w8a8_int8_moe_apply, HookType.AROUND)
+        HookRegistry.apply_hooks()
     logger.info("thead: W8A8 INT8 MoE via deep_gemm.m_grouped_int8_gemm_nt_nopad")

@@ -98,12 +98,14 @@ def _indexer_bypass(
 
 
 def patch_dsa_indexer_bypass() -> None:
-    """Register the bypass when ``SGLANG_FL_THEAD_DSA_INDEXER_BYPASS`` is set."""
+    """Register and apply the bypass when ``SGLANG_FL_THEAD_DSA_INDEXER_BYPASS`` is set."""
     if not _enabled():
         return
     from sglang.srt.plugins.hook_registry import HookRegistry, HookType
 
-    HookRegistry.register(_TARGET, _indexer_bypass, HookType.AROUND)
+    if _TARGET not in HookRegistry._patched:
+        HookRegistry.register(_TARGET, _indexer_bypass, HookType.AROUND)
+        HookRegistry.apply_hooks()
     logger.warning(
         "thead: %s=1. The DSA kpool indexer is BYPASSED (dense attention over "
         "sequences up to index_topk tokens); outputs for longer inputs are refused. "

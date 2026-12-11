@@ -71,7 +71,7 @@ def _int8_linear_apply(original_fn, self, layer, x, bias=None):
     return out.view(*x_q.shape[:-1], n)
 
 
-def _patch_w8a8_int8_ignore_mapper() -> None:
+def patch_w8a8_int8_ignore_mapper() -> None:
     """Ensure ``W8A8Int8Config.apply_weight_name_mapper`` rewrites ``self.ignore``."""
     from sglang.srt.layers.quantization.w8a8_int8 import W8A8Int8Config
 
@@ -89,10 +89,15 @@ def _patch_w8a8_int8_ignore_mapper() -> None:
     logger.info("thead: patched W8A8Int8Config.apply_weight_name_mapper")
 
 
+_patch_w8a8_int8_ignore_mapper = patch_w8a8_int8_ignore_mapper
+
+
 def patch_w8a8_int8_gemm() -> None:
-    """Register the hook. Applied by ``HookRegistry.apply_hooks()`` at startup."""
+    """Register and apply the dense W8A8 INT8 GEMM hook."""
     from sglang.srt.plugins.hook_registry import HookRegistry, HookType
 
-    HookRegistry.register(_TARGET, _int8_linear_apply, HookType.AROUND)
-    _patch_w8a8_int8_ignore_mapper()
+    patch_w8a8_int8_ignore_mapper()
+    if _TARGET not in HookRegistry._patched:
+        HookRegistry.register(_TARGET, _int8_linear_apply, HookType.AROUND)
+        HookRegistry.apply_hooks()
     logger.info("thead: dense W8A8 INT8 GEMM via deep_gemm.int8_gemm_nt")

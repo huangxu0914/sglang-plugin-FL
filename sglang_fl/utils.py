@@ -26,8 +26,12 @@ process-wide singleton returned by ``get_device_info()``.
 
 from __future__ import annotations
 
+import importlib
 from functools import lru_cache
+from types import ModuleType
 from typing import Optional
+
+_VENDOR_PACKAGE_ROOT = "sglang_fl.dispatch.backends.vendor"
 
 _SUPPORTED_VENDORS: frozenset[str] = frozenset({
     "nvidia", "ascend", "metax", "mthreads",
@@ -108,3 +112,23 @@ def get_device_info() -> Optional[DeviceInfo]:
 
         logging.getLogger(__name__).warning("DeviceDetector unavailable: %s", e)
         return None
+
+
+def import_optional_vendor_module(
+    vendor_name: str, submodule: str
+) -> Optional[ModuleType]:
+    """Import ``sglang_fl.dispatch.backends.vendor.<vendor_name>.<submodule>``.
+
+    Returns ``None`` when the vendor package or the requested submodule itself
+    does not exist. Any error raised *inside* an existing submodule (including
+    transitive ``ImportError`` / ``ModuleNotFoundError``) propagates so callers
+    can handle or fail fast on genuine dependency/runtime errors.
+    """
+    vendor_package = f"{_VENDOR_PACKAGE_ROOT}.{vendor_name}"
+    vendor_module = f"{vendor_package}.{submodule}"
+    try:
+        return importlib.import_module(vendor_module)
+    except ModuleNotFoundError as exc:
+        if exc.name in (vendor_package, vendor_module):
+            return None
+        raise
