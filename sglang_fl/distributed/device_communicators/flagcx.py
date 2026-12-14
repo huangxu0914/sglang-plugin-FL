@@ -183,28 +183,30 @@ class FlagCXCommunicator:
             f"world_size={self.world_size}, device={self.device}"
         )
 
+    def _current_stream(self):
+        dev_type = self.device.type
+        if dev_type == "npu":
+            return torch.npu.current_stream()
+        if dev_type == "musa":
+            return torch.musa.current_stream()
+        return torch.cuda.current_stream()
+
     def _get_raw_stream_handle(self):
         """Return the vendor-specific raw stream pointer (an int) for FlagCX streamCopy."""
-        device_str = str(self.device)
-        if "npu" in device_str:
+        dev_type = self.device.type
+        if dev_type == "npu":
             return torch.npu.current_stream().npu_stream
-        if "musa" in device_str:
+        if dev_type == "musa":
             return torch.musa.current_stream().musa_stream
         return torch.cuda.current_stream().cuda_stream
 
     def _sync_current_stream(self):
         """Synchronize the vendor-specific current stream for this device."""
-        device_str = str(self.device)
-        if "npu" in device_str:
-            stream = torch.npu.current_stream()
-        elif "musa" in device_str:
-            stream = torch.musa.current_stream()
-        else:
-            stream = torch.cuda.current_stream()
+        stream = self._current_stream()
         try:
             stream.synchronize()
         except RuntimeError as e:
-            logger.error("stream.synchronize() failed on %s: %s", device_str, e)
+            logger.error("stream.synchronize() failed on %s: %s", self.device, e)
             raise
 
     def _is_current_stream_capturing(self) -> bool:
@@ -270,16 +272,27 @@ class FlagCXCommunicator:
         return out_tensor
 
     def all_reduce(self, input_: torch.Tensor) -> torch.Tensor:
-        """All-reduce using FlagCX. Falls back to torch.distributed if disabled."""
+        """In-place all-reduce using FlagCX.
+
+        On CUDA-class devices (including NVIDIA / T-Head PPU PCCL / Hygon),
+        NCCL/PCCL supports true in-place ``flagcxAllReduce(ptr, ptr, ...)``,
+        avoiding an extra ``empty_like`` allocation and ``input_.copy_(out)``
+        kernel on every collective. Other backends (NPU HCCL side-stream path,
+        MUSA, etc.) retain the out-of-place ``_flagcx_all_reduce`` + copyback
+        contract.
+        """
         if self.disabled:
             return
 
         assert input_.device == self.device, (
             f"FlagCX communicator on {self.device}, but tensor on {input_.device}"
         )
+        if self.device.type == "cuda":
+            return self._flagcx_all_reduce_on_current_stream(input_, input_)
         out = self._flagcx_all_reduce(input_)
         # Copy result back to input (in-place semantics expected by SGLang)
-        input_.copy_(out)
+        if out is not input_:
+            input_.copy_(out)
         return input_
 
     def reduce_scatter(self, output: torch.Tensor, input_: torch.Tensor):
@@ -319,15 +332,22 @@ class FlagCXCommunicator:
             flagcx_stream,
         )
         # SGLang's multi-image path releases the padded per-rank input as soon
-        # as all_gather returns.  FlagCX only enqueues the operation, and unlike
-        # c10d it does not return a Work object that keeps the input alive.  A
-        # completion boundary here prevents the caching allocator from reusing
-        # that storage while FlagCX is still reading it (notably when vision
-        # work and model execution use different streams). Explicit stream
-        # synchronization is forbidden inside CUDA/MUSA graph capture; graph
-        # pools retain their captured allocations until replay completes.
+        # as all_gather returns. FlagCX only enqueues the operation, and unlike
+        # c10d it does not return a Work object that keeps the input alive.
+        # On CUDA-class devices, ``record_stream`` registers the current stream
+        # with PyTorch's caching allocator (matching c10d ProcessGroupNCCL) so
+        # the buffers are never recycled before FlagCX finishes reading/writing
+        # them — without stalling the CPU / breaking overlap scheduling via a
+        # host ``stream.synchronize()``. Non-CUDA backends without a reliable
+        # caching-allocator ``record_stream`` keep the host sync outside graph
+        # capture.
         if not self._is_current_stream_capturing():
-            self._sync_current_stream()
+            if self.device.type == "cuda":
+                stream = self._current_stream()
+                input_.record_stream(stream)
+                output.record_stream(stream)
+            else:
+                self._sync_current_stream()
 
     def reduce_scatterv(
         self,

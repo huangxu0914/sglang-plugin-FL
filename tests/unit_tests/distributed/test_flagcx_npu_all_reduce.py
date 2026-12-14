@@ -307,7 +307,7 @@ def test_other_accelerators_keep_native_current_stream_path_without_npu_api(
     ]
 
 
-@pytest.mark.parametrize("kind", ["npu", "cuda", "musa"])
+@pytest.mark.parametrize("kind", ["npu", "musa"])
 def test_public_all_reduce_keeps_input_identity_and_original_copyback(
     flagcx_module, kind
 ):
@@ -324,6 +324,27 @@ def test_public_all_reduce_keeps_input_identity_and_original_copyback(
     assert len(runtime.native_calls) == 1
     if kind == "npu":
         assert runtime.events[:-1] == _npu_order()
+
+
+def test_cuda_public_all_reduce_runs_inplace_without_allocation_or_copy(
+    flagcx_module,
+):
+    runtime = _Runtime(flagcx_module, "cuda")
+    runtime.torch.npu = _ForbiddenNPU()
+    comm = runtime.communicator()
+    tensor = runtime.new_tensor()
+
+    returned = comm.all_reduce(tensor)
+
+    assert returned is tensor
+    assert runtime.outputs == []
+    assert runtime.events == [
+        ("get_flagcx_stream", "forward"),
+        ("native", "forward"),
+    ]
+    assert runtime.native_calls == [
+        runtime.expected_native_args(tensor, tensor, "forward")
+    ]
 
 
 def test_native_error_restores_caller_stream_and_is_not_swallowed(flagcx_module):
