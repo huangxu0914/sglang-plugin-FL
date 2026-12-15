@@ -22,6 +22,7 @@ for PPU-wide platform compatibility patches:
 - ``sgl_kernel_compat`` (``is_ppu``, NVTX env flags, ``flash_mla`` stubs)
 - ``jit_cuda_arch`` (``sm_80a`` JIT target)
 - ``graph_capture_status`` (torch stream-capture status on HGGC)
+- ``flaggems_codegen`` (1D-tile ``CodeGenConfig`` to avoid per-shape recompiles)
 - ``moe_flaggems`` (opt-in via ``SGLANG_FL_THEAD_MOE_FLAGGEMS=1``)
 - ``W8A8Int8Config.apply_weight_name_mapper`` (needed during weight loading)
 
@@ -36,6 +37,7 @@ Model-specific patches are declared in ``vendor/thead/model_patches.py`` and
 applied later in ``PlatformFL.post_load_model(model)``.
 """
 
+from .patches.flaggems_codegen import patch_flaggems_codegen
 from .patches.graph_capture_status import patch_graph_capture_status
 from .patches.jit_cuda_arch import patch_jit_cuda_arch
 from .patches.moe_flaggems import patch_moe_flaggems
@@ -55,6 +57,7 @@ def apply_thead_platform_patches() -> None:
     patch_sgl_kernel_compat()
     patch_jit_cuda_arch()
     patch_graph_capture_status()
+    patch_flaggems_codegen()
     patch_moe_flaggems()
     patch_w8a8_int8_ignore_mapper()
 
