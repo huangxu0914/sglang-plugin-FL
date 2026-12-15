@@ -73,6 +73,52 @@ def _count_expert_num_tokens_kernel(
 
 
 @triton.jit
+def _compute_expert_start_and_ids_kernel(
+    expert_num_tokens_ptr,
+    expert_start_loc_ptr,
+    expert_ids_ptr,
+    num_experts: tl.constexpr,
+    BLOCK_E: tl.constexpr,
+    BLOCK_EXPERT_NUM: tl.constexpr,
+):
+    """Compute exclusive prefix-sum start offsets and fill per-token expert_ids.
+
+    Unlike upstream ``_fwd_kernel_ep_scatter_1`` — which writes ``cumsum`` to
+    global ``expert_start_loc`` and immediately reads ``expert_start_loc[cur_expert]``
+    back without an intra-CTA barrier (a RAW race on PPU where a thread can read
+    uninitialized garbage from ``torch.empty`` and scatter ``cur_expert`` out of
+    bounds into adjacent GPU buffers) — this kernel derives ``cur_expert_start``
+    directly in registers and only writes ``expert_start_loc[cur_expert]`` once
+    per expert.
+    """
+    cur_expert = tl.program_id(0)
+
+    offset_cumsum = tl.arange(0, BLOCK_EXPERT_NUM)
+    tokens_per_expert = tl.load(
+        expert_num_tokens_ptr + offset_cumsum,
+        mask=offset_cumsum < num_experts,
+        other=0,
+    )
+    cumsum = tl.cumsum(tokens_per_expert) - tokens_per_expert
+    cur_expert_start = tl.sum(tl.where(offset_cumsum == cur_expert, cumsum, 0))
+    cur_expert_token_num = tl.sum(
+        tl.where(offset_cumsum == cur_expert, tokens_per_expert, 0)
+    )
+    if cur_expert < num_experts:
+        tl.store(expert_start_loc_ptr + cur_expert, cur_expert_start)
+
+    expert_ids_start_ptr = expert_ids_ptr + cur_expert_start
+    off_expert = tl.arange(0, BLOCK_E)
+    for start_m in tl.range(0, cur_expert_token_num, BLOCK_E):
+        offsets = start_m + off_expert
+        tl.store(
+            expert_ids_start_ptr + offsets,
+            cur_expert,
+            mask=offsets < cur_expert_token_num,
+        )
+
+
+@triton.jit
 def _scatter_tokens_int8_kernel(
     expert_start_loc,
     recv_x,
@@ -193,8 +239,6 @@ def _permute_int8_tokens(
     topk_ids: torch.Tensor,
     num_experts: int,
 ):
-    from sglang.kernels.ops.moe.ep_moe_kernels import _fwd_kernel_ep_scatter_1
-
     num_tokens, hidden_size = aq.shape
     top_k = topk_ids.shape[1]
     device = aq.device
@@ -212,15 +256,14 @@ def _permute_int8_tokens(
 
     expert_start_loc = torch.empty((num_experts,), device=device, dtype=torch.int32)
     expert_ids = torch.empty((m_sum,), device=device, dtype=torch.int32)
-    _fwd_kernel_ep_scatter_1[(num_experts,)](
-        expert_num_tokens,
+    _compute_expert_start_and_ids_kernel[(num_experts,)](
         expert_num_tokens,
         expert_start_loc,
         expert_ids,
         num_experts=num_experts,
-        num_warps=8,
-        BLOCK_E=1,
+        BLOCK_E=64,
         BLOCK_EXPERT_NUM=triton.next_power_of_2(num_experts),
+        num_warps=4,
     )
 
     aq_out = torch.empty((m_sum, hidden_size), device=device, dtype=aq.dtype)

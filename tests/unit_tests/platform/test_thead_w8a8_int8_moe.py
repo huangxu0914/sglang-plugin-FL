@@ -113,3 +113,41 @@ def test_run_deepgemm_int8_moe_matches_torch_reference(M: int) -> None:
         ref.float().abs().max().item() + 1e-6
     )
     assert rel < 0.05, f"M={M} mismatch: rel={rel}"
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA/PPU device")
+def test_compute_expert_start_and_ids_no_oob_with_dirty_start_loc() -> None:
+    """Regression test: dirty expert_start_loc must never cause OOB writes."""
+    device = "cuda:0"
+    num_experts = 256
+    m_sum = 8088 * 8
+    sentinel = 0x55555555
+    big = torch.full((m_sum + 20000,), sentinel, device=device, dtype=torch.int32)
+    expert_ids = big[10000 : 10000 + m_sum]
+
+    torch.manual_seed(0)
+    for _ in range(100):
+        topk_ids = torch.randint(0, num_experts, (m_sum,), device=device, dtype=torch.int32)
+        counts = torch.bincount(topk_ids, minlength=num_experts).to(torch.int32)
+        expert_start_loc = torch.full(
+            (num_experts,), m_sum + 5000, device=device, dtype=torch.int32
+        )
+        patch._compute_expert_start_and_ids_kernel[(num_experts,)](
+            counts,
+            expert_start_loc,
+            expert_ids,
+            num_experts=num_experts,
+            BLOCK_E=64,
+            BLOCK_EXPERT_NUM=256,
+            num_warps=4,
+        )
+        torch.cuda.synchronize()
+        assert int((big[:10000] != sentinel).sum().item()) == 0
+        assert int((big[10000 + m_sum :] != sentinel).sum().item()) == 0
+        ref_start = torch.cumsum(counts, dim=0) - counts
+        ref_ids = torch.repeat_interleave(
+            torch.arange(num_experts, device=device, dtype=torch.int32), counts
+        )
+        assert torch.equal(expert_start_loc, ref_start)
+        assert torch.equal(expert_ids, ref_ids)
+
